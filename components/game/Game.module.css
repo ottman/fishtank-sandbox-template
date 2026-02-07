@@ -155,3 +155,21 @@
   font-size: 14px;
   max-width: 400px;
 }
+
+.connectionStatus {
+  font-size: 13px;
+  color: var(--ft-text-muted);
+  margin-top: 8px;
+}
+
+.connectionStatus[data-status="connected"] {
+  color: var(--ft-success);
+}
+
+.connectionStatus[data-status="connecting"] {
+  color: var(--ft-accent);
+}
+
+.connectionStatus[data-status="error"] {
+  color: var(--ft-error);
+}

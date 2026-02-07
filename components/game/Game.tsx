@@ -6,7 +6,7 @@ import { Sky } from '@react-three/drei';
 import { useGameState } from '@/lib/hooks/useGameState';
 import { useSynthSound } from '@/lib/hooks/useSynthSound';
 import { GameState, WorldState } from '@/lib/types';
-import { OpenCodeWorldGen } from '@/lib/opencode';
+import { OpenCodeWorldGen, ConnectionStatus } from '@/lib/opencode';
 import WorldRenderer from './WorldRenderer';
 import Player from './Player';
 import PromptBar from './PromptBar';
@@ -30,12 +30,26 @@ export default function Game() {
   const [error, setError] = useState<string | null>(null);
   const [idlePrompt, setIdlePrompt] = useState('');
   const [showPromptBar, setShowPromptBar] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const clientRef = useRef<OpenCodeWorldGen | null>(null);
 
-  // Initialize opencode client
+  // Initialize opencode client and pre-connect on mount
+  useEffect(() => {
+    const client = new OpenCodeWorldGen();
+    client.setStatusCallback(setConnectionStatus);
+    clientRef.current = client;
+
+    // Start connecting immediately so session is ready when user submits
+    client.connect().catch(() => {
+      // Error status already set via callback
+    });
+  }, []);
+
   const getClient = useCallback(() => {
     if (!clientRef.current) {
-      clientRef.current = new OpenCodeWorldGen();
+      const client = new OpenCodeWorldGen();
+      client.setStatusCallback(setConnectionStatus);
+      clientRef.current = client;
     }
     return clientRef.current;
   }, []);
@@ -78,11 +92,13 @@ export default function Game() {
     const handleKey = (e: KeyboardEvent) => {
       if (state === GameState.PLAYING) {
         if (e.key === 'Escape') {
-          pause();
+          if (showPromptBar) {
+            setShowPromptBar(false);
+          } else {
+            pause();
+          }
         } else if (e.key === 'Enter' && !showPromptBar) {
           setShowPromptBar(true);
-        } else if (e.key === 'Escape' && showPromptBar) {
-          setShowPromptBar(false);
         }
       } else if (state === GameState.PAUSED) {
         if (e.key === 'Escape') {
@@ -101,6 +117,14 @@ export default function Game() {
     if (!trimmed) return;
     generateWorld(trimmed);
   };
+
+  const connectionLabel = connectionStatus === 'connected'
+    ? 'Connected to AI'
+    : connectionStatus === 'connecting'
+    ? 'Connecting to AI...'
+    : connectionStatus === 'error'
+    ? 'Failed to connect'
+    : 'Waiting...';
 
   return (
     <div className={styles.container}>
@@ -166,10 +190,13 @@ export default function Game() {
             <button
               className={styles.generateBtn}
               onClick={handleIdleSubmit}
-              disabled={!idlePrompt.trim()}
+              disabled={!idlePrompt.trim() || connectionStatus === 'connecting'}
             >
-              Generate World
+              {connectionStatus === 'connecting' ? 'Connecting...' : 'Generate World'}
             </button>
+          </div>
+          <div className={styles.connectionStatus} data-status={connectionStatus}>
+            {connectionLabel}
           </div>
         </div>
       )}

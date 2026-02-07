@@ -10,6 +10,8 @@ interface SSEEvent {
   properties: Record<string, unknown>;
 }
 
+export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
+
 /**
  * OpenCode client wrapper for world generation.
  * Uses raw fetch + EventSource to avoid Node.js dependency issues with the SDK in browser.
@@ -17,18 +19,36 @@ interface SSEEvent {
 export class OpenCodeWorldGen {
   private baseUrl: string;
   private sessionId: string | null = null;
+  private connectPromise: Promise<string> | null = null;
+  private onStatusChange?: (status: ConnectionStatus) => void;
 
   constructor(baseUrl: string = OPENCODE_BASE_URL) {
     this.baseUrl = baseUrl;
   }
 
+  setStatusCallback(cb: (status: ConnectionStatus) => void) {
+    this.onStatusChange = cb;
+  }
+
   /**
-   * Create a session with retry logic
+   * Start connecting in the background. Safe to call multiple times.
    */
-  async createSession(): Promise<string> {
+  connect(): Promise<string> {
+    if (this.sessionId) return Promise.resolve(this.sessionId);
+    if (this.connectPromise) return this.connectPromise;
+    this.connectPromise = this.createSession();
+    return this.connectPromise;
+  }
+
+  /**
+   * Create a session with patient retry logic (opencode can take 30-60s to start)
+   */
+  private async createSession(): Promise<string> {
     let retries = 0;
-    const maxRetries = 5;
-    let delay = 2000;
+    const maxRetries = 20;
+    let delay = 3000;
+
+    this.onStatusChange?.('connecting');
 
     while (retries < maxRetries) {
       try {
@@ -39,14 +59,20 @@ export class OpenCodeWorldGen {
         const data = await res.json();
         if (data?.id) {
           this.sessionId = data.id;
+          this.onStatusChange?.('connected');
           return this.sessionId!;
         }
         throw new Error('No session ID returned');
       } catch (err) {
         retries++;
-        if (retries >= maxRetries) throw err;
+        if (retries >= maxRetries) {
+          this.connectPromise = null;
+          this.onStatusChange?.('error');
+          throw new Error(`Failed to connect to OpenCode after ${maxRetries} attempts. Is the server running at ${this.baseUrl}?`);
+        }
         await new Promise(r => setTimeout(r, delay));
-        delay = Math.min(delay * 2, 15000);
+        // Increase delay but cap at 5s to stay responsive
+        delay = Math.min(delay * 1.3, 5000);
       }
     }
     throw new Error('Failed to create session');
@@ -60,9 +86,8 @@ export class OpenCodeWorldGen {
     prompt: string,
     onText?: (text: string) => void,
   ): Promise<WorldState> {
-    if (!this.sessionId) {
-      await this.createSession();
-    }
+    // Ensure we have a session
+    await this.connect();
 
     // Send the prompt async
     const res = await fetch(`${this.baseUrl}/session/${this.sessionId}/prompt_async`, {
@@ -76,7 +101,8 @@ export class OpenCodeWorldGen {
     });
 
     if (!res.ok) {
-      throw new Error(`Failed to send prompt: HTTP ${res.status}`);
+      const body = await res.text().catch(() => '');
+      throw new Error(`Failed to send prompt: HTTP ${res.status} ${body}`);
     }
 
     // Subscribe to SSE events and accumulate the response
@@ -99,7 +125,7 @@ export class OpenCodeWorldGen {
           if (fullText.length > 0) {
             resolve(fullText);
           } else {
-            reject(new Error('Timeout waiting for AI response'));
+            reject(new Error('Timeout waiting for AI response (2 min)'));
           }
         }
       }, 120000);
@@ -109,6 +135,9 @@ export class OpenCodeWorldGen {
       eventSource.onmessage = (event) => {
         try {
           const data: SSEEvent = JSON.parse(event.data);
+
+          // Ignore heartbeat and other non-relevant events
+          if (data.type === 'server.heartbeat') return;
 
           if (data.type === 'message.part.updated') {
             const props = data.properties as {
@@ -154,11 +183,15 @@ export class OpenCodeWorldGen {
           if (fullText.length > 0) {
             resolve(fullText);
           } else {
-            reject(new Error('SSE connection error'));
+            reject(new Error('SSE connection lost'));
           }
         }
       };
     });
+  }
+
+  isConnected(): boolean {
+    return this.sessionId !== null;
   }
 
   getSessionId(): string | null {
