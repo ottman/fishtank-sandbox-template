@@ -1,14 +1,4 @@
 /**
- * Game State Machine
- */
-export enum GameState {
-  IDLE = 'idle',
-  GENERATING = 'generating',
-  PLAYING = 'playing',
-  PAUSED = 'paused',
-}
-
-/**
  * What the AI generates — a single 3D primitive
  */
 export interface WorldObject {
@@ -37,23 +27,8 @@ export interface WorldState {
 }
 
 /**
- * Result returned when game ends
- */
-export interface GameResult {
-  score?: number;
-  highScore?: number;
-  level?: number;
-  time?: number;
-  metadata?: Record<string, unknown>;
-}
-
-/**
  * Messages sent to parent frame (fishtank)
  */
 export type GameMessage =
-  | { type: 'GAME_READY' }
-  | { type: 'GAME_START' }
-  | { type: 'GAME_PAUSE' }
-  | { type: 'GAME_RESUME' }
-  | { type: 'WORLD_GENERATED'; worldName: string }
-  | { type: 'SCORE_UPDATE'; score: number };
+  | { type: 'SANDBOX_READY' }
+  | { type: 'WORLD_LOADED'; worldName: string };

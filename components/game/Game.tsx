@@ -1,142 +1,95 @@
 'use client';
 
-import { Suspense, useState, useRef, useCallback, useEffect } from 'react';
+import { Suspense, useState, useEffect, useCallback } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Sky } from '@react-three/drei';
-import { useGameState } from '@/lib/hooks/useGameState';
-import { useSynthSound } from '@/lib/hooks/useSynthSound';
-import { GameState, WorldState } from '@/lib/types';
-import { OpenCodeWorldGen, ConnectionStatus } from '@/lib/opencode';
+import { WorldState } from '@/lib/types';
+import { parseWorldResponse } from '@/lib/worldParser';
 import WorldRenderer from './WorldRenderer';
 import Player from './Player';
-import PromptBar from './PromptBar';
 import styles from './Game.module.css';
 
 export default function Game() {
-  const {
-    state,
-    startGenerating,
-    play,
-    pause,
-    resume,
-    reset,
-    postMessage,
-    isPlaying,
-  } = useGameState();
-
-  const sound = useSynthSound();
   const [world, setWorld] = useState<WorldState | null>(null);
-  const [streamText, setStreamText] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [idlePrompt, setIdlePrompt] = useState('');
-  const [showPromptBar, setShowPromptBar] = useState(false);
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
-  const clientRef = useRef<OpenCodeWorldGen | null>(null);
+  const [paused, setPaused] = useState(false);
 
-  // Initialize opencode client and pre-connect on mount
+  // Listen for world data from parent frame (app builder)
   useEffect(() => {
-    const client = new OpenCodeWorldGen();
-    client.setStatusCallback(setConnectionStatus);
-    clientRef.current = client;
+    const handleMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data) return;
 
-    // Start connecting immediately so session is ready when user submits
-    client.connect().catch(() => {
-      // Error status already set via callback
-    });
-  }, []);
-
-  const getClient = useCallback(() => {
-    if (!clientRef.current) {
-      const client = new OpenCodeWorldGen();
-      client.setStatusCallback(setConnectionStatus);
-      clientRef.current = client;
-    }
-    return clientRef.current;
-  }, []);
-
-  // Generate world from prompt
-  const generateWorld = useCallback(async (prompt: string) => {
-    setError(null);
-    setStreamText('');
-    startGenerating();
-
-    try {
-      const client = getClient();
-      const result = await client.generateWorld(prompt, (text) => {
-        // Show last 200 chars of streaming text
-        setStreamText(text.slice(-200));
-      });
-
-      setWorld(result);
-      sound.powerup();
-      postMessage({ type: 'WORLD_GENERATED', worldName: result.name });
-      play();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to generate world';
-      setError(message);
-      sound.hit();
-    }
-  }, [startGenerating, getClient, play, sound, postMessage]);
-
-  // Handle modifying existing world
-  const modifyWorld = useCallback(async (prompt: string) => {
-    const modifyPrompt = world
-      ? `The current world is "${world.name}": ${world.description}. It has ${world.objects.length} objects. The user wants to: ${prompt}. Generate the COMPLETE updated world JSON including all existing objects plus modifications.`
-      : prompt;
-
-    await generateWorld(modifyPrompt);
-  }, [world, generateWorld]);
-
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (state === GameState.PLAYING) {
-        if (e.key === 'Escape') {
-          if (showPromptBar) {
-            setShowPromptBar(false);
-          } else {
-            pause();
-          }
-        } else if (e.key === 'Enter' && !showPromptBar) {
-          setShowPromptBar(true);
+      // Accept world JSON directly
+      if (data.type === 'SET_WORLD' && data.world) {
+        try {
+          // If world is a string, parse it; if object, validate it
+          const worldState = typeof data.world === 'string'
+            ? parseWorldResponse(data.world)
+            : parseWorldResponse(JSON.stringify(data.world));
+          setWorld(worldState);
+          setPaused(false);
+        } catch (err) {
+          console.error('[Sandbox] Failed to parse world data:', err);
         }
-      } else if (state === GameState.PAUSED) {
-        if (e.key === 'Escape') {
-          resume();
+        return;
+      }
+
+      // Accept raw JSON string (AI output piped directly)
+      if (data.type === 'SET_WORLD_RAW' && typeof data.text === 'string') {
+        try {
+          const worldState = parseWorldResponse(data.text);
+          setWorld(worldState);
+          setPaused(false);
+        } catch (err) {
+          console.error('[Sandbox] Failed to parse raw world text:', err);
         }
+        return;
+      }
+
+      // Clear world
+      if (data.type === 'CLEAR_WORLD') {
+        setWorld(null);
+        return;
       }
     };
 
+    window.addEventListener('message', handleMessage);
+
+    // Tell parent we're ready to receive world data
+    if (window.parent !== window) {
+      window.parent.postMessage({ type: 'SANDBOX_READY' }, '*');
+    }
+
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  // Keyboard: Escape to pause/unpause
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && world) {
+        setPaused(p => !p);
+      }
+    };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [state, showPromptBar, pause, resume]);
+  }, [world]);
 
-  // Handle idle prompt submit
-  const handleIdleSubmit = () => {
-    const trimmed = idlePrompt.trim();
-    if (!trimmed) return;
-    generateWorld(trimmed);
-  };
-
-  const connectionLabel = connectionStatus === 'connected'
-    ? 'Connected to AI'
-    : connectionStatus === 'connecting'
-    ? 'Connecting to AI...'
-    : connectionStatus === 'error'
-    ? 'Failed to connect'
-    : 'Waiting...';
+  const handleResume = useCallback(() => setPaused(false), []);
+  const handleClear = useCallback(() => {
+    setWorld(null);
+    setPaused(false);
+  }, []);
 
   return (
     <div className={styles.container}>
       <Canvas shadows camera={{ fov: 75, position: [0, 5, 15] }}>
         <Suspense fallback={null}>
-          {isPlaying && world && (
+          {world ? (
             <>
               <WorldRenderer world={world} />
-              <Player enabled={!showPromptBar} />
+              <Player enabled={!paused} />
             </>
-          )}
-          {!isPlaying && (
+          ) : (
             <>
               <ambientLight intensity={0.5} />
               <Sky sunPosition={[100, 20, 100]} />
@@ -145,93 +98,37 @@ export default function Game() {
         </Suspense>
       </Canvas>
 
-      {/* HUD - shown while playing */}
-      {isPlaying && world && (
+      {/* HUD - shown when world is loaded and not paused */}
+      {world && !paused && (
         <div className={styles.hud}>
           <div className={styles.worldName}>{world.name}</div>
           <div className={styles.worldDesc}>{world.description}</div>
           <div className={styles.controls}>
-            WASD to move &bull; A/D to rotate camera &bull; Enter to modify world &bull; Esc to pause
+            WASD to move &bull; A/D to rotate camera &bull; Esc to pause
           </div>
-          <button className={styles.pauseBtn} onClick={pause}>Pause</button>
         </div>
       )}
 
-      {/* Floating prompt bar while playing */}
-      {isPlaying && (
-        <PromptBar
-          onSubmit={(prompt) => {
-            setShowPromptBar(false);
-            modifyWorld(prompt);
-          }}
-          visible={showPromptBar}
-          placeholder="Add to or change the world..."
-        />
-      )}
-
-      {/* IDLE state — full screen prompt */}
-      {state === GameState.IDLE && (
+      {/* Waiting state — no world loaded */}
+      {!world && (
         <div className={styles.overlay}>
           <h2>Sandbox</h2>
           <p className={styles.subtitle}>
-            Describe a world and explore it in 3D
+            Waiting for world data...
           </p>
-          <div className={styles.idlePrompt}>
-            <input
-              type="text"
-              value={idlePrompt}
-              onChange={(e) => setIdlePrompt(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleIdleSubmit();
-              }}
-              placeholder="a medieval castle town..."
-              autoFocus
-            />
-            <button
-              className={styles.generateBtn}
-              onClick={handleIdleSubmit}
-              disabled={!idlePrompt.trim() || connectionStatus === 'connecting'}
-            >
-              {connectionStatus === 'connecting' ? 'Connecting...' : 'Generate World'}
-            </button>
-          </div>
-          <div className={styles.connectionStatus} data-status={connectionStatus}>
-            {connectionLabel}
-          </div>
+          <p className={styles.hint}>
+            Use the app builder to generate a 3D world
+          </p>
         </div>
       )}
 
-      {/* GENERATING state — loading */}
-      {state === GameState.GENERATING && (
-        <div className={styles.overlay}>
-          <div className={styles.generatingContent}>
-            <div className={styles.spinner} />
-            <h2>Generating World...</h2>
-            <p className={styles.subtitle}>
-              The AI is building your world from primitives
-            </p>
-            {streamText && (
-              <div className={styles.streamText}>{streamText}</div>
-            )}
-            {error && (
-              <>
-                <div className={styles.errorText}>{error}</div>
-                <button onClick={reset}>Try Again</button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* PAUSED state */}
-      {state === GameState.PAUSED && (
+      {/* Paused */}
+      {world && paused && (
         <div className={styles.overlay}>
           <h2>Paused</h2>
-          {world && (
-            <p className={styles.subtitle}>{world.name}</p>
-          )}
-          <button onClick={resume}>Resume</button>
-          <button onClick={reset} className={styles.secondaryBtn}>New World</button>
+          <p className={styles.subtitle}>{world.name}</p>
+          <button onClick={handleResume}>Resume</button>
+          <button onClick={handleClear} className={styles.secondaryBtn}>Clear World</button>
         </div>
       )}
     </div>
