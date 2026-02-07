@@ -1,0 +1,18 @@
+{
+  "name": "Fishtank Sandbox",
+  "description": "AI-powered 3D world sandbox — describe a world, explore it in 3D",
+  "version": "1.0.0",
+  "tags": ["3d", "threejs", "ai", "sandbox", "world-generation"],
+  "thumbnail": "/assets/thumbnail.png",
+  "author": "",
+  "template": {
+    "name": "fishtank-sandbox-template",
+    "version": "1.0.0",
+    "repository": "https://github.com/ottman/fishtank-sandbox-template"
+  },
+  "game": {
+    "engine": "threejs",
+    "controls": ["keyboard"],
+    "features": ["3d", "ai-generation", "third-person", "sandbox"]
+  }
+}

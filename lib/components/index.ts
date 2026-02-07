@@ -1,0 +1,1 @@
+export { ThirdPersonControls } from './ThirdPersonControls';

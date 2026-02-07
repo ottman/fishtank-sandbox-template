@@ -1,0 +1,64 @@
+.promptBar {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(600px, calc(100% - 40px));
+  z-index: 50;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input {
+  flex: 1;
+  background: rgba(18, 18, 26, 0.85);
+  backdrop-filter: blur(10px);
+  color: var(--ft-text);
+  border: 1px solid var(--ft-border);
+  padding: 14px 18px;
+  font-size: 15px;
+  border-radius: 12px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.input:focus {
+  border-color: var(--ft-accent);
+}
+
+.input::placeholder {
+  color: var(--ft-text-muted);
+}
+
+.sendBtn {
+  background: var(--ft-accent);
+  color: var(--ft-bg-primary);
+  border: none;
+  padding: 14px 20px;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.2s;
+}
+
+.sendBtn:hover {
+  opacity: 0.9;
+}
+
+.sendBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.hint {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: var(--ft-text-muted);
+  white-space: nowrap;
+}
